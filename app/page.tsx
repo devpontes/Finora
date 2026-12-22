@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { createClient } from "@supabase/supabase-js";
 import {
   LayoutDashboard,
@@ -142,6 +142,9 @@ function net(x: Item, id = "") {
       : 0;
 }
 export default function App() {
+  const active = useRef("");
+  const [reset, resetMode] = useState(false),
+    [loaded, ready] = useState(false);
   const [data, set] = useState<Data | null>(null),
     [user, U] = useState(""),
     [rev, R] = useState(-1),
@@ -159,20 +162,36 @@ export default function App() {
       set(demo());
       return;
     }
+    if (new URLSearchParams(location.hash.slice(1)).has("error_description")) {
+      M(
+        "Este link expirou ou já foi usado. Tente entrar ou solicite outro link.",
+      );
+      history.replaceState(null, "", location.pathname);
+    }
     const {
       data: { subscription },
     } = db.auth.onAuthStateChange((ev, s) => {
-      if (ev === "SIGNED_OUT") {
+      ready(true);
+      const id = s?.user.id || "";
+      if (active.current !== id || ev === "SIGNED_OUT") {
+        active.current = id;
+        P(0);
+        Q("");
+        O(0);
+        E(blank);
+        resetMode(false);
+        M("");
         set(null);
         F(null);
         R(-1);
       }
-      U(s?.user.id || "");
+      if (ev === "PASSWORD_RECOVERY") resetMode(true);
+      U(id);
     });
     return () => subscription.unsubscribe();
   }, []);
   useEffect(() => {
-    if (!user || !db) return;
+    if (!user || !db || reset) return;
     let live = true;
     set(null);
     db.from("ledgers")
@@ -192,8 +211,71 @@ export default function App() {
     return () => {
       live = false;
     };
-  }, [user]);
-  if (!data && !db) return <main className="login">Finora</main>;
+  }, [user, reset]);
+  if (reset && db && user)
+    return (
+      <main className="login">
+        <article>
+          <h1>Nova senha</h1>
+          <p role="status">{msg}</p>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget),
+                password = String(f.get("new"));
+              if (password !== f.get("repeat"))
+                return M("As senhas precisam ser iguais.");
+              B(true);
+              try {
+                const { error } = await db.auth.updateUser({ password });
+                if (error)
+                  return M(
+                    "Não foi possível salvar. Use uma senha diferente ou solicite outro link.",
+                  );
+                M("");
+                resetMode(false);
+              } catch {
+                M("Verifique sua conexão e tente de novo.");
+              } finally {
+                B(false);
+              }
+            }}
+          >
+            <label>
+              Nova senha
+              <input
+                type="password"
+                name="new"
+                autoComplete="new-password"
+                required
+                minLength={8}
+              />
+            </label>
+            <label>
+              Repita a senha
+              <input
+                type="password"
+                name="repeat"
+                autoComplete="new-password"
+                required
+                minLength={8}
+              />
+            </label>
+            <button className="primary" disabled={busy}>
+              Salvar nova senha
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => resetMode(false)}
+            >
+              Cancelar
+            </button>
+          </form>
+        </article>
+      </main>
+    );
+  if (!data && (!db || !loaded)) return <main className="login">Finora</main>;
   if (!data)
     return (
       <main className="login">
@@ -201,7 +283,18 @@ export default function App() {
           <h1>Finora</h1>
           <p role="status">{msg}</p>
           {user ? (
-            "Abrindo sua conta…"
+            msg ? (
+              <>
+                <button onClick={() => location.reload()}>
+                  Tentar novamente
+                </button>
+                <button onClick={() => db?.auth.signOut({ scope: "local" })}>
+                  Sair
+                </button>
+              </>
+            ) : (
+              "Abrindo sua conta…"
+            )
           ) : (
             <form
               onSubmit={async (e) => {
@@ -218,6 +311,18 @@ export default function App() {
                 B(true);
                 M("Aguarde…");
                 try {
+                  if (action === "recover") {
+                    const { error } = await db.auth.resetPasswordForEmail(
+                      email,
+                      { redirectTo: options.emailRedirectTo },
+                    );
+                    M(
+                      error
+                        ? "Não foi possível enviar. Confira o e-mail e tente novamente mais tarde."
+                        : "Se houver uma conta, confira seu e-mail e o spam para redefinir a senha.",
+                    );
+                    return;
+                  }
                   const res =
                     action === "resend"
                       ? await db.auth.resend({ type: "signup", email, options })
@@ -304,6 +409,19 @@ export default function App() {
               >
                 Reenviar link de confirmação
               </button>
+              <button
+                disabled={busy}
+                id="recover"
+                formNoValidate
+                onClick={(e) => {
+                  const input = e.currentTarget.form?.elements.namedItem(
+                    "email",
+                  ) as HTMLInputElement;
+                  if (!input.reportValidity()) e.preventDefault();
+                }}
+              >
+                Esqueci minha senha
+              </button>
               <button disabled={busy} type="button" onClick={() => set(demo())}>
                 Explorar demonstração
               </button>
@@ -318,6 +436,7 @@ export default function App() {
     end = iso(new Date(date.getFullYear(), date.getMonth() + 1, 0));
   const rows = transactions
       .filter((x) => x.date.startsWith(month))
+      .reverse()
       .sort((a, b) => b.date.localeCompare(a.date)),
     paid = rows.filter((x) => !x.pending);
   const sum = (list: Item[], id = "") =>
@@ -379,7 +498,7 @@ export default function App() {
     F(g);
   }
   async function save(g: Group, x: Item, remove = false) {
-    if (!data || busy) return;
+    if (!data || busy || active.current !== user) return;
     if (
       remove &&
       g === "accounts" &&
@@ -389,6 +508,12 @@ export default function App() {
     )
       return M("Conta em uso. Remova os vínculos primeiro.");
     if (remove && !confirm("Excluir este registro?")) return;
+    if (
+      !remove &&
+      g === "goals" &&
+      goals.some((t) => t.account === x.account && t.id !== x.id)
+    )
+      return M("Esta conta já financia uma meta. Selecione outra conta.");
     const next = {
       ...data,
       [g]: [...data[g].filter((t) => t.id !== x.id), ...(remove ? [] : [x])],
@@ -405,6 +530,7 @@ export default function App() {
         )
           .select("revision")
           .single();
+        if (active.current !== user) return;
         if (error) throw error;
         R(rev + 1);
       } catch {
@@ -427,8 +553,17 @@ export default function App() {
           now.getMonth(),
       );
   }
+  const accountName = (id: string) =>
+    accounts.find((t) => t.id === id)?.name || "";
   const visible = rows.filter((x) =>
-    [x.name, x.cat, x.kind, accounts.find((a) => a.id === x.account)?.name]
+    [
+      x.name,
+      x.cat,
+      x.kind,
+      accountName(x.account),
+      accountName(x.to),
+      x.pending ? "Pendente" : "Efetivado",
+    ]
       .join(" ")
       .toLowerCase()
       .includes(query.toLowerCase()),
@@ -440,13 +575,24 @@ export default function App() {
         [
           "\ufeff" +
             [
-              ["Data", "Descrição", "Tipo", "Valor", "Categoria", "Situação"],
+              [
+                "Data",
+                "Descrição",
+                "Tipo",
+                "Valor",
+                "Categoria",
+                "Conta",
+                "Destino",
+                "Situação",
+              ],
               ...visible.map((x) => [
                 x.date,
                 x.name,
                 x.kind,
                 (x.value / 100).toFixed(2).replace(".", ","),
                 x.cat,
+                accountName(x.account),
+                accountName(x.to),
                 x.pending ? "Pendente" : "Efetivado",
               ]),
             ]
@@ -455,7 +601,7 @@ export default function App() {
                   .map(
                     (s) =>
                       '"' +
-                      s.replace(/^[=+@-]/, "'$&").replaceAll('"', '""') +
+                      s.replace(/^\s*[=+@-]/, "'$&").replaceAll('"', '""') +
                       '"',
                   )
                   .join(";"),
@@ -500,7 +646,7 @@ export default function App() {
           {db && (
             <button
               onClick={async () => {
-                if (user) await db.auth.signOut();
+                if (user) await db.auth.signOut({ scope: "local" });
                 location.reload();
               }}
             >
@@ -677,7 +823,9 @@ export default function App() {
                     {x.name}
                     <small>
                       {x.date.split("-").reverse().join("/")} ·{" "}
-                      {x.pending ? "Pendente" : x.cat || x.kind}
+                      {x.pending ? "Pendente · " : ""}
+                      {x.cat || x.kind} · {accountName(x.account)}
+                      {x.to ? " → " + accountName(x.to) : ""}
                     </small>
                   </div>
                   <b
@@ -745,7 +893,11 @@ export default function App() {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget),
                   value = Math.round(
-                    Number(String(f.get("value")).replace(",", ".")) * 100,
+                    Number(
+                      String(f.get("value"))
+                        .replace(/[.](?=[0-9]{3}(?:[.,]|$))/g, "")
+                        .replace(",", "."),
+                    ) * 100,
                   ),
                   name = String(f.get("name")).trim();
                 if (
@@ -787,7 +939,7 @@ export default function App() {
                   required
                   name="value"
                   inputMode="decimal"
-                  pattern="-?[0-9]+([.,][0-9]{1,2})?"
+                  pattern="-?([0-9]+([.,][0-9]{1,2})?|[0-9]{1,3}([.][0-9]{3})+(,[0-9]{1,2})?)"
                   placeholder="0,00"
                   defaultValue={
                     edit.id ? String(edit.value / 100).replace(".", ",") : ""

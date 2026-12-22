@@ -429,3 +429,40 @@ progress {
     min-height: 170px;
   }
 }
+main.login {
+  margin: 0;
+  padding: 18px;
+  background:
+    radial-gradient(ellipse at top, #d5f3e9, transparent 68%), #f5f7f9;
+}
+.login article {
+  padding: 28px;
+}
+.login h1 {
+  color: var(--green);
+}
+.login button:not(.primary) {
+  color: var(--green);
+}
+.login #create {
+  border: 1px solid var(--line);
+}
+.login form {
+  gap: 9px;
+}
+.login input {
+  padding: 13px;
+  font-size: 16px;
+}
+.login [role="status"]:not(:empty) {
+  padding: 12px;
+  background: var(--tint);
+  color: var(--ink);
+  border-radius: 8px;
+}
+.row div {
+  min-width: 0;
+}
+.row b {
+  flex-shrink: 0;
+}
