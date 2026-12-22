@@ -199,44 +199,112 @@ export default function App() {
       <main className="login">
         <article>
           <h1>Finora</h1>
-          <p>{msg}</p>
+          <p role="status">{msg}</p>
           {user ? (
             "Abrindo sua conta…"
           ) : (
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!db) return;
-                const fd = new FormData(e.currentTarget),
-                  credentials = {
-                    email: String(fd.get("email")),
-                    password: String(fd.get("password")),
-                  };
-                const create =
-                  (e.nativeEvent as SubmitEvent).submitter?.id === "create";
-                const { error } = await (create
-                  ? db.auth.signUp(credentials)
-                  : db.auth.signInWithPassword(credentials));
-                M(
-                  error
-                    ? "Confira e-mail, senha e confirmação de cadastro."
-                    : create
-                      ? "Confira seu e-mail para confirmar o cadastro."
-                      : "",
-                );
+                if (!db || busy) return;
+                const form = e.currentTarget;
+                const fd = new FormData(form),
+                  email = String(fd.get("email")).trim(),
+                  password = String(fd.get("password"));
+                const action = (e.nativeEvent as SubmitEvent).submitter?.id;
+                const options = {
+                  emailRedirectTo: window.location.origin + "/",
+                };
+                B(true);
+                M("Aguarde…");
+                try {
+                  const res =
+                    action === "resend"
+                      ? await db.auth.resend({ type: "signup", email, options })
+                      : action === "create"
+                        ? await db.auth.signUp({ email, password, options })
+                        : await db.auth.signInWithPassword({ email, password });
+                  if (res.error) {
+                    const errors: Record<string, string> = {
+                      email_not_confirmed:
+                        "Falta confirmar seu e-mail. Abra o link mais recente na caixa de entrada ou no spam. Depois, volte aqui e entre com sua senha.",
+                      invalid_credentials:
+                        "E-mail ou senha incorretos. Se ainda não tem cadastro, escolha Criar conta.",
+                      over_email_send_rate_limit:
+                        "Limite de envios atingido. Confira o último e-mail ou tente novamente mais tarde.",
+                      over_request_rate_limit:
+                        "Muitas tentativas. Aguarde alguns minutos.",
+                      weak_password:
+                        "Escolha uma senha mais forte, com letras e números.",
+                      user_already_exists:
+                        "Este e-mail já tem cadastro. Entre com sua senha.",
+                      email_address_invalid: "Confira o endereço de e-mail.",
+                      email_address_not_authorized:
+                        "O serviço de e-mail ainda não permite enviar para este endereço.",
+                      signup_disabled:
+                        "Cadastros temporariamente indisponíveis.",
+                    };
+                    M(
+                      errors[res.error.code || ""] ||
+                        "Não foi possível concluir. Tente novamente. Código " +
+                          (res.error.code || res.error.status || "rede"),
+                    );
+                  } else if (
+                    action === "resend" ||
+                    (action === "create" &&
+                      !("session" in res.data && res.data.session))
+                  ) {
+                    M(
+                      "Confira sua caixa de entrada e o spam. Se houver um cadastro pendente, abra o link mais recente. Se a página não abrir, volte ao Finora e tente entrar.",
+                    );
+                  } else M("");
+                } catch {
+                  M("Falha de conexão. Tente novamente.");
+                } finally {
+                  B(false);
+                }
               }}
             >
-              <input required name="email" type="email" placeholder="E-mail" />
-              <input
-                required
-                name="password"
-                type="password"
-                minLength={8}
-                placeholder="Senha de 8 caracteres ou mais"
-              />
-              <button className="primary">Entrar</button>
-              <button id="create">Criar conta</button>
-              <button type="button" onClick={() => set(demo())}>
+              <label>
+                E-mail
+                <input
+                  required
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="nome@exemplo.com"
+                />
+              </label>
+              <label>
+                Senha
+                <input
+                  required
+                  name="password"
+                  type="password"
+                  minLength={8}
+                  placeholder="8 caracteres ou mais"
+                />
+              </label>
+              <button disabled={busy} className="primary">
+                Entrar
+              </button>
+              <button disabled={busy} id="create">
+                Criar conta
+              </button>
+              <button
+                disabled={busy}
+                id="resend"
+                formNoValidate
+                onClick={(e) => {
+                  const field = e.currentTarget.form?.elements.namedItem(
+                    "email",
+                  ) as HTMLInputElement;
+                  if (!field.reportValidity()) e.preventDefault();
+                }}
+              >
+                Reenviar link de confirmação
+              </button>
+              <button disabled={busy} type="button" onClick={() => set(demo())}>
                 Explorar demonstração
               </button>
             </form>
