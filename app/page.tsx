@@ -78,58 +78,6 @@ const colors = [
   "#a29062",
   "#83949e",
 ];
-function demo() {
-  const d: Data = {
-    accounts: [
-      { ...blank, id: "1", name: "Conta principal", value: 438000 },
-      { ...blank, id: "2", name: "Reserva", value: 260000 },
-    ],
-    transactions: [],
-    goals: [
-      {
-        ...blank,
-        id: "3",
-        name: "Fundo de emergência",
-        value: 1000000,
-        account: "2",
-      },
-    ],
-  };
-  for (let i = 0; i < 6; i++) {
-    const month = iso(new Date(now.getFullYear(), now.getMonth() - i, 1)).slice(
-      0,
-      8,
-    );
-    [
-      "Salário",
-      "Aluguel",
-      "Mercado Central",
-      "Uber",
-      "Cinema",
-      "Farmácia",
-      "Projeto freelance",
-    ].forEach((name, j) =>
-      d.transactions.push({
-        ...blank,
-        name,
-        id: i + "-" + j,
-        date:
-          month +
-          String(
-            Math.min(i ? 28 : now.getDate(), [1, 5, 8, 10, 13, 16, 19][j]),
-          ).padStart(2, "0"),
-        kind: j === 0 || j === 6 ? "Receita" : "Despesa",
-        value:
-          ([5800, 1850, 825, 265, 130, 210, 1250][j] +
-            (i ? (i * 137 + j * 71) % 460 : 0)) *
-          100,
-        account: "1",
-        cat: cats[[6, 1, 0, 2, 3, 4, 7][j]],
-      }),
-    );
-  }
-  return d;
-}
 function net(x: Item, id = "") {
   return x.kind === "Transferência"
     ? id === x.to
@@ -158,10 +106,7 @@ export default function App() {
     [modal, F] = useState<Group | null>(null),
     [edit, E] = useState(blank);
   useEffect(() => {
-    if (!db) {
-      set(demo());
-      return;
-    }
+    if (!db) return;
     if (new URLSearchParams(location.hash.slice(1)).has("error_description")) {
       M(
         "Este link expirou ou já foi usado. Tente entrar ou solicite outro link.",
@@ -194,20 +139,35 @@ export default function App() {
     if (!user || !db || reset) return;
     let live = true;
     set(null);
-    db.from("ledgers")
-      .select("*")
-      .eq("owner", user)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (!live) return;
-        if (error)
-          return M(
-            "Falha ao consultar a base. Confira schema.sql e recarregue.",
-          );
-        R(data?.revision ?? -1);
-        set(data?.data ?? empty);
-        M("");
-      });
+    const client = db;
+    void (async () => {
+      const { data: allowed, error: checkError } =
+        await client.rpc("finora_owner");
+      if (!live) return;
+      if (checkError) return M("Não foi possível verificar o acesso.");
+      if (allowed !== true) {
+        await client.auth.signOut({ scope: "local" });
+        M("Acesso restrito.");
+        return;
+      }
+      await client
+        .from("ledgers")
+        .select("*")
+        .eq("owner", user)
+        .maybeSingle()
+        .then(({ data, error }) => {
+          if (!live) return;
+          if (error)
+            return M(
+              "Falha ao consultar a base. Confira schema.sql e recarregue.",
+            );
+          R(data?.revision ?? -1);
+          set(data?.data ?? empty);
+          M("");
+        });
+    })().catch(() => {
+      if (live) M("Erro de conexão. Tente novamente.");
+    });
     return () => {
       live = false;
     };
@@ -275,12 +235,14 @@ export default function App() {
         </article>
       </main>
     );
-  if (!data && (!db || !loaded)) return <main className="login">Finora</main>;
+  if (!db) return <main className="login">Serviço indisponível.</main>;
+  if (!data && !loaded) return <main className="login">Finora</main>;
   if (!data)
     return (
       <main className="login">
         <article>
           <h1>Finora</h1>
+          <p>Acesso pessoal</p>
           <p role="status">{msg}</p>
           {user ? (
             msg ? (
@@ -323,18 +285,15 @@ export default function App() {
                     );
                     return;
                   }
-                  const res =
-                    action === "resend"
-                      ? await db.auth.resend({ type: "signup", email, options })
-                      : action === "create"
-                        ? await db.auth.signUp({ email, password, options })
-                        : await db.auth.signInWithPassword({ email, password });
+                  const res = await db.auth.signInWithPassword({
+                    email,
+                    password,
+                  });
                   if (res.error) {
                     const errors: Record<string, string> = {
                       email_not_confirmed:
                         "Falta confirmar seu e-mail. Abra o link mais recente na caixa de entrada ou no spam. Depois, volte aqui e entre com sua senha.",
-                      invalid_credentials:
-                        "E-mail ou senha incorretos. Se ainda não tem cadastro, escolha Criar conta.",
+                      invalid_credentials: "E-mail ou senha incorretos.",
                       over_email_send_rate_limit:
                         "Limite de envios atingido. Confira o último e-mail ou tente novamente mais tarde.",
                       over_request_rate_limit:
@@ -353,14 +312,6 @@ export default function App() {
                       errors[res.error.code || ""] ||
                         "Não foi possível concluir. Tente novamente. Código " +
                           (res.error.code || res.error.status || "rede"),
-                    );
-                  } else if (
-                    action === "resend" ||
-                    (action === "create" &&
-                      !("session" in res.data && res.data.session))
-                  ) {
-                    M(
-                      "Confira sua caixa de entrada e o spam. Se houver um cadastro pendente, abra o link mais recente. Se a página não abrir, volte ao Finora e tente entrar.",
                     );
                   } else M("");
                 } catch {
@@ -393,22 +344,6 @@ export default function App() {
               <button disabled={busy} className="primary">
                 Entrar
               </button>
-              <button disabled={busy} id="create">
-                Criar conta
-              </button>
-              <button
-                disabled={busy}
-                id="resend"
-                formNoValidate
-                onClick={(e) => {
-                  const field = e.currentTarget.form?.elements.namedItem(
-                    "email",
-                  ) as HTMLInputElement;
-                  if (!field.reportValidity()) e.preventDefault();
-                }}
-              >
-                Reenviar link de confirmação
-              </button>
               <button
                 disabled={busy}
                 id="recover"
@@ -421,9 +356,6 @@ export default function App() {
                 }}
               >
                 Esqueci minha senha
-              </button>
-              <button disabled={busy} type="button" onClick={() => set(demo())}>
-                Explorar demonstração
               </button>
             </form>
           )}
@@ -641,8 +573,8 @@ export default function App() {
           </button>
         ))}
         <footer>
-          {user ? "Conta pessoal" : "Demonstração"}
-          <small>{user ? "Dados na nuvem" : "Alterações temporárias"}</small>
+          Conta pessoal
+          <small>Dados na nuvem</small>
           {db && (
             <button
               onClick={async () => {
@@ -651,7 +583,7 @@ export default function App() {
               }}
             >
               <LogOut />
-              {user ? "Sair" : "Entrar"}
+              Sair
             </button>
           )}
         </footer>
